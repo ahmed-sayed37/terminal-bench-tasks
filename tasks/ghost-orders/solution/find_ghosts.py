@@ -44,6 +44,8 @@ class Line:
     cart: int
     order: int | None  # a page that shows an older order doesn't write its number
     saved: int | None  # when the database saved this order, in whole seconds
+    soonest: int = 0  # it was written between these two moments, on the clock of the database
+    latest: int = 0
 
 
 @dataclass
@@ -109,30 +111,40 @@ class Log:
     """The checkouts in the log of one server."""
 
     def __init__(self, path, shop):
-        self.by_time, self.by_saved = defaultdict(list), defaultdict(list)
+        lines = []
         for place, text in enumerate(path.open()):
             if line := LINE.match(text):
                 order = re.search(r"order=(\d+)", line["text"])
                 order = int(order[1]) if order else None
                 time = moment(line["time"], "%Y-%m-%d %H:%M:%S,%f")
-                line = Line(place, time, int(line["status"]), int(line["cart"]), order, shop.saved.get(order))
-                self.by_time[line.status].append(line)
-                if order:
-                    self.by_saved[line.status].append(line)
-        for lines in self.by_time.values():
-            lines.sort(key=lambda line: line.time)
-        for lines in self.by_saved.values():
-            lines.sort(key=lambda line: line.saved)
+                lines.append(Line(
+                    place, time, int(line["status"]), int(line["cart"]), order, shop.saved.get(order)
+                ))
+        # The lines are in the right order. So a line was written after the orders of the lines
+        # before it were saved, and not long after the orders of the next lines were saved.
+        soonest, latest = 0, float("inf")
+        for line in lines:
+            line.soonest = soonest = max(soonest, line.saved or 0)
+        for line in reversed(lines):
+            line.latest = latest = min(latest, line.saved + LATE if line.saved else latest)
+
+        self.by_time = defaultdict(list)
+        for line in sorted(lines, key=lambda line: line.time):
+            self.by_time[line.status].append(line)
+        self.by_saved = defaultdict(list)
+        for line in sorted((line for line in lines if line.order), key=lambda line: line.saved):
+            self.by_saved[line.status].append(line)
+
+    def possible(self, lines, page, after):
+        """The lines that can be the one of this page, without asking the clock of the server."""
+        return [line for line in lines if line.place > after and line.soonest <= page.ready <= line.latest]
 
     def line_at(self, error, page, after):
         """The line of a page when the clock has this error, after this place in the log."""
         lines, time = self.by_time[page.status], page.ready + error
         first = bisect_left(lines, time - NEAR, key=lambda line: line.time)
         last = bisect_right(lines, time + NEAR, key=lambda line: line.time)
-        near = [
-            line for line in lines[first:last]
-            if line.place > after and (not line.saved or 0 <= page.ready - line.saved < LATE)
-        ]
+        near = self.possible(lines[first:last], page, after)
         return min(near, key=lambda line: abs(line.time - time), default=None)
 
     def just_saved(self, page, after):
@@ -140,7 +152,7 @@ class Log:
         lines = self.by_saved[page.status]
         first = bisect_left(lines, page.ready - SOON, key=lambda line: line.saved)
         last = bisect_right(lines, page.ready, key=lambda line: line.saved)
-        return [line for line in lines[first:last] if line.place > after]
+        return self.possible(lines[first:last], page, after)
 
 
 def find_clock(pages, log, after):
@@ -165,6 +177,15 @@ def find_clock(pages, log, after):
     return best
 
 
+def expected_error(known, page):
+    """The clock error at the time of a page, from the last pages before it."""
+    recent = known[-RECENT:]
+    errors = [other.line.time - other.ready for other in recent]
+    if len(recent) < 3:
+        return errors[-1]
+    return linear_regression([other.ready - page.ready for other in recent], errors).intercept
+
+
 def match(pages, log):
     """Follow the clock of a server from page to page and give each one its line.
 
@@ -172,23 +193,21 @@ def match(pages, log):
     the clock and I have to find it again.
     """
     known = []  # the pages that already have a line, since the last change of the clock
-    after, i = -1, 0
+    error, after, i = 0, -1, 0
     while i < len(pages):
-        line = None
+        found = []
         if known:
-            recent = known[-RECENT:]
-            _, error = linear_regression(
-                [page.ready - pages[i].ready for page in recent],
-                [page.line.time - page.ready for page in recent],
-            )
-            line = log.line_at(error, pages[i], after)
-        if line:
-            found = [line]
-        else:
+            error = expected_error(known, pages[i])
+            found = [line] if (line := log.line_at(error, pages[i], after)) else []
+        if not found:
             known = []
             found = find_clock(pages[i:i + AHEAD], log, after)
-            if len(found) < 2:
+        if not found:
+            # This page is alone between two corrections, so take the line that changes the clock the least.
+            lines = log.just_saved(pages[i], after) or log.possible(log.by_time[pages[i].status], pages[i], after)
+            if not lines:
                 sys.exit(f"no line fits the page of {pages[i].ready}")
+            found = [min(lines, key=lambda line: abs(line.time - pages[i].ready - error))]
         for line in found:
             pages[i].line = line
             known.append(pages[i])

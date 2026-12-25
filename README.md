@@ -41,14 +41,15 @@ sequenceDiagram
 
 ### 🎒 What the agent gets
 
-One day of the shop: 34,361 lines of nginx logs, the logs of three checkout servers, a database with 8,943 orders, the nginx config and the code of the checkout. It writes one script, and the tests run it on this day and on six other days that the agent never saw.
+One day of the shop: 34,361 lines of nginx logs, the logs of three checkout servers, a database with 8,943 orders, the nginx config and the code of the checkout. It writes one script, and the tests run it on this day and on nine other days that the agent never saw.
 
 ### 🧩 Why it's hard
 
 - 🔗 **Nothing links the logs.** nginx knows if a page arrived, but not which order was on it. The servers know the order, but not what happened to the page. Only the time is in both.
-- 🕰️ **The clocks are wrong.** On the hidden days a clock can be two hours ahead, jump in the middle of a rush or be corrected slowly for 26 minutes. The next line can be only 60 milliseconds away, so the script has to follow every clock very closely.
+- 🕰️ **The clocks are wrong.** On the hidden days a clock is two hours ahead, another one jumps in the middle of a rush and another one is corrected slowly for 26 minutes. The next line can be only 60 milliseconds away, so the script has to follow every clock very closely.
 - ✂️ **nginx says OK about pages that were cut.** When gunicorn kills a worker in the middle of a page, nginx still writes 201 and OK.
 - 🗄️ **Some orders are in no log.** Their worker was killed after it saved them, so they are only in the database.
+- 🌙 **No two days are alike.** One hidden day has only nine of these orders, and on another one a server is down from morning to night.
 - 🤫 **A wrong script looks right.** It also prints a clean list, and nothing says that it's wrong.
 
 ### ✅ How I checked it
@@ -57,21 +58,21 @@ I wrote the reference solution and eleven more scripts that sound right but miss
 
 | Script | Its idea | Right days |
 |---|---|---|
-| **Reference solution** | Follow the clock of every server from page to page | **7 of 7** |
-| `forget_the_database` | An order that is in no log doesn't exist | 4 of 7 |
-| `show_the_first_order` | A page that is shown again has the first order of the cart | 2 of 7 |
-| `believe_nginx` | nginx wrote OK, so the page was whole | 0 of 7 |
-| `forget_the_cut_pages` | nginx wrote 201, so the customer has the page | 0 of 7 |
-| `count_the_error_pages` | nginx sent the whole answer, so the customer knows about the order | 0 of 7 |
-| `one_error_for_each_quarter` | The clocks change, but not in a quarter of an hour | 0 of 7 |
-| `one_error_for_each_clock` | The clocks are wrong, but always by the same amount | 0 of 7 |
-| `believe_the_clocks` | All the servers write the right time | 0 of 7 |
-| `believe_the_servers` | The server wrote 201, so the customer got the page | 0 of 7 |
-| `cancel_the_second_order` | A cart needs one order, so cancel the later ones | 0 of 7 |
-| `same_customer_same_total` | Two equal orders of one customer in ten minutes are the same order | 0 of 7 |
+| **Reference solution** | Follow the clock of every server from page to page | **10 of 10** |
+| `forget_the_database` | An order that is in no log doesn't exist | 5 of 10 |
+| `show_the_first_order` | A page that is shown again has the first order of the cart | 2 of 10 |
+| `one_error_for_each_quarter` | The clocks change, but not in a quarter of an hour | 1 of 10 |
+| `one_error_for_each_clock` | The clocks are wrong, but always by the same amount | 1 of 10 |
+| `believe_nginx` | nginx wrote OK, so the page was whole | 0 of 10 |
+| `forget_the_cut_pages` | nginx wrote 201, so the customer has the page | 0 of 10 |
+| `count_the_error_pages` | nginx sent the whole answer, so the customer knows about the order | 0 of 10 |
+| `believe_the_clocks` | All the servers write the right time | 0 of 10 |
+| `believe_the_servers` | The server wrote 201, so the customer got the page | 0 of 10 |
+| `cancel_the_second_order` | A cart needs one order, so cancel the later ones | 0 of 10 |
+| `same_customer_same_total` | Two equal orders of one customer in ten minutes are the same order | 0 of 10 |
 
 - The expected lists come from the simulation of the days and not from my solution.
-- My solution was also exact on 300 random days, with random trouble and random clocks.
+- My solution was also exact on 400 random days, with random trouble and random clocks.
 - I didn't want to guess what nginx and gunicorn write when something goes wrong. So [one of the checks](checks/real-servers/compare.py) runs the config and the code of the task with the real programs, and compares their lines with the simulated ones.
 
 More about the task is in [its own readme](tasks/ghost-orders/README.md).
@@ -98,7 +99,7 @@ tasks/ghost-orders/
 ├── task.toml           time limits and settings
 ├── environment/        the files of the shop, and the simulation that makes them
 ├── solution/           the reference solution
-└── tests/              seven days, six of them hidden
+└── tests/              ten days, nine of them hidden
 checks/
 ├── run_checks.py       the table above
 ├── wrong_answers.py    the eleven wrong scripts

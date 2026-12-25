@@ -64,6 +64,12 @@ def set_right(error, when, fast=0):
     return [(0, error, fast), (at(when), 2, 0)]
 
 
+def set_every_half_hour(fast):
+    """The clock is bad, and from 08:00 a cron job sets it right again and again."""
+    times = [0, *range(at("08:00"), at("24:00"), at("00:30"))]
+    return [(since, 0, fast) for since in times]
+
+
 def slowed_down(error, when):
     """The clock is corrected without a jump. It gains or loses a second in every twelve."""
     begin = at(when)
@@ -78,6 +84,7 @@ class Plan:
     slow: list
     clocks: dict
     restarts: dict = field(default_factory=dict)
+    opens: dict = field(default_factory=dict)  # a server that is down until this time
     rush: str = "18:00"
     traffic: int = 100
 
@@ -134,6 +141,13 @@ DAYS = {
             "app3": clock(612, -18),
         },
     ),
+    "2026-12-06": Plan(
+        seed=1206,
+        slow=[Slow("payment", None, "13:00", "15:00", 25, 2500, 11_000)],
+        clocks={"app1": clock(-7_198_640, 35), "app2": slowed_down(33_700, "13:10"), "app3": clock(1_270)},
+        rush="13:30",
+        traffic=5,
+    ),
     "2026-12-09": Plan(
         seed=1209,
         slow=[Slow("payment", None, "10:10", "10:50", 50, 2500, 12_000)],
@@ -144,6 +158,31 @@ DAYS = {
         },
         rush="10:15",
         traffic=60,
+    ),
+    "2026-12-11": Plan(
+        seed=1211,
+        slow=[
+            Slow("payment", "app3", "18:00", "18:15", 55, 2500, 13_000),
+            Slow("payment", None, "20:10", "20:30", 30, 2500, 10_000),
+        ],
+        restarts={"app3": "18:15"},
+        clocks={
+            "app1": set_every_half_hour(-410),
+            "app2": clock(-26_310, 47),
+            "app3": set_every_half_hour(380),
+        },
+        traffic=110,
+    ),
+    "2026-12-14": Plan(
+        seed=1214,
+        slow=[
+            Slow("payment", "app1", "18:00", "18:20", 50, 2500, 12_000),
+            Slow("receipt", "app3", "20:40", "20:50", 40, 2000, 9000),
+        ],
+        restarts={"app1": "18:20"},
+        opens={"app2": "24:00", "app3": "17:42"},
+        clocks={"app1": slowed_down(-55_900, "18:06"), "app2": clock(), "app3": set_right(18_420, "18:31", 90)},
+        traffic=80,
     ),
     "2026-12-18": Plan(
         seed=1218,
@@ -292,6 +331,10 @@ class Day:
             server.idle = [self.pid(server) for _ in range(WORKERS)]
         for name, when in self.plan.restarts.items():
             self.later(at(when), self.stop, self.servers[name])
+        for name, when in self.plan.opens.items():
+            self.servers[name].state = "down"
+            if at(when) < at("24:00"):
+                self.later(at(when), self.start, self.servers[name])
 
     # The customers
 
@@ -596,7 +639,7 @@ class Day:
 
     def start(self, server):
         server.master = self.pid(server)
-        server.state = "up"
+        server.state, server.idle = "up", []
         for text in (
             "Starting gunicorn 27.0.1",
             f"Listening at: http://0.0.0.0:8000 ({server.master})",
@@ -682,7 +725,7 @@ class Day:
         folder.mkdir(parents=True)
         (folder / "access.log").write_text("\n".join(self.nginx_lines()) + "\n")
         for server in self.servers.values():
-            (folder / f"{server.name}.log").write_text("\n".join(server.lines) + "\n")
+            (folder / f"{server.name}.log").write_text("".join(line + "\n" for line in server.lines))
         with sqlite3.connect(folder / "shop.db") as database:
             database.executescript("""
                 CREATE TABLE orders (

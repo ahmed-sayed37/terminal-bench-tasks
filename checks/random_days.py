@@ -18,7 +18,7 @@ SOLUTION = TASK / "solution" / "find_ghosts.py"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(TASK / "environment"))
 
-from shop_day import SERVERS, Day, Plan, Slow, at, clock, set_right, slowed_down
+from shop_day import SERVERS, Day, Plan, Slow, at, clock, set_every_half_hour, set_right, slowed_down
 
 DATE = "2026-11-27"
 MINUTE = 60_000
@@ -54,7 +54,7 @@ def random_plan(seed):
     def random_clock():
         error = choose.choice([-1, 1]) * choose.randrange(300, 240_000)
         fast = choose.randrange(-60, 61)
-        kind = choose.choice(["right", "wrong", "zone", "jump", "two jumps", "slowly"])
+        kind = choose.choice(["right", "wrong", "zone", "jump", "two jumps", "slowly", "every half hour"])
         if kind == "right":
             return clock()
         if kind == "wrong":
@@ -63,6 +63,8 @@ def random_plan(seed):
             return clock(choose.choice([-2, -1, 1, 2, 3]) * 60 * MINUTE + error // 100, fast)
         if kind == "jump":
             return set_right(error, time_of_day(busy()), fast)
+        if kind == "every half hour":
+            return set_every_half_hour(fast * 10)
         if kind == "slowly":
             return slowed_down(choose.choice([-1, 1]) * choose.randrange(25_000, 150_000), time_of_day(busy()))
         first, second = sorted([busy(), busy()])
@@ -70,7 +72,11 @@ def random_plan(seed):
         return [(0, error, 0), (first, -error // 2, fast), (second, 2, 0)]
 
     clocks = {name: random_clock() for name in SERVERS}
-    return Plan(seed, slow, clocks, restarts, rush, choose.randrange(50, 131))
+    opens = {choose.choice(list(SERVERS)): choose.choice(["12:00", "24:00"])} if choose.random() < 0.2 else {}
+    for name in opens:
+        restarts.pop(name, None)
+    traffic = choose.choice([5, 15, 40, 70, 100, 130])
+    return Plan(seed, slow, clocks, restarts, opens, rush, traffic)
 
 
 def check(seed):

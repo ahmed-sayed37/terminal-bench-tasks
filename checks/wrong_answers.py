@@ -7,6 +7,7 @@ run_checks.py gives them to the real tests, one after another in the place of
 """
 
 import sys
+from bisect import bisect_left
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
@@ -61,8 +62,9 @@ def closest(folder, shop, error_at):
         log = solution.Log(folder / f"{server}.log", shop)
         error = error_at(log)
         for page in pages:
-            lines = log.by_time[page.status]
-            page.line = min(lines, key=lambda line: abs(line.time - error(page.ready) - page.ready))
+            lines, time = log.by_time[page.status], page.ready + error(page.ready)
+            place = bisect_left(lines, time, key=lambda line: line.time)
+            page.line = min(lines[max(place - 1, 0):place + 1], key=lambda line: abs(line.time - time))
         known = [page for page in pages if page.line.order or any(
             shop.saved[order] <= page.ready for order in shop.carts[page.line.cart]
         )]
