@@ -1,0 +1,60 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: Reference solution and wrong scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 checks/run_checks.py
+
+  random-days:
+    name: Random days
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python checks/random_days.py 100
+
+  real-servers:
+    name: Real nginx and gunicorn
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f checks/real-servers/Dockerfile -t real-servers .
+      - run: |
+          docker run --rm \
+            --sysctl net.ipv4.tcp_wmem="4096 16384 65536" \
+            --sysctl net.ipv4.tcp_rmem="4096 16384 65536" \
+            real-servers
+
+  harbor:
+    name: Harbor
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install harbor==0.25.0
+      - run: harbor lint tasks/ghost-orders
+      - name: The reference solution passes and an empty run fails
+        run: |
+          harbor run -p tasks/ghost-orders -a oracle -o jobs --job-name oracle --yes --quiet
+          harbor run -p tasks/ghost-orders -a nop -o jobs --job-name nop --yes --quiet
+          test "$(cat jobs/oracle/*/verifier/reward.txt)" = 1
+          test "$(cat jobs/nop/*/verifier/reward.txt)" = 0
