@@ -39,7 +39,7 @@ def checkout():
 
 
 def confirmation(order):
-    """The page has a photo of every item, and the order number is at the end.
+    """The page has photos of the items and of three other products, then the order number.
 
     The photos are inside the page and they are big, so send it in pieces and let the
     customer see the first ones while the others are still on the way.
@@ -49,6 +49,8 @@ def confirmation(order):
         yield render_template("confirmation_top.html")
         for item in order_items(order):
             yield render_template("confirmation_item.html", item=item, photo=read_photo(item.sku))
+        for product in other_products():
+            yield render_template("confirmation_idea.html", photo=read_photo(product.sku))
         yield render_template("confirmation_bottom.html", order=order)
 
     return Response(stream_with_context(pieces()), mimetype="text/html")
@@ -89,3 +91,9 @@ def order_items(order_id):
         return database.execute(
             "SELECT sku, quantity, price_cents FROM order_items WHERE order_id = %s", (order_id,)
         ).fetchall()
+
+
+def other_products():
+    """Three random products, to give the customer an idea for the next order."""
+    with connect() as database:
+        return database.execute("SELECT sku FROM products ORDER BY random() LIMIT 3").fetchall()

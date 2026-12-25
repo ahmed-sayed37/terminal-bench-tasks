@@ -27,6 +27,8 @@ LATE = 14_000  # it can take longer, but gunicorn kills a worker after 12 or 13 
 FASTEST = 0.1  # a clock that is corrected without a jump gains or loses less than this
 AHEAD = 30  # how many pages have to agree when I look for the clock
 RECENT = 12  # how many matched pages say what the clock does now
+SURE = 5  # milliseconds, a right line is nearly always this close to where the clock says
+BACK = 3  # how many pages can have a wrong line before I see that the clock was changed
 
 VISIT = re.compile(
     r'\S+ (?P<end>[\d.]+) "POST /checkout [^"]*" (?P<status>\d+) (?P<size>\d+) '
@@ -54,6 +56,7 @@ class Page:
     status: int
     size: int
     line: Line | None = None
+    miss: float = 0  # how far the line is from where the clock said
 
 
 def milliseconds(text):
@@ -177,13 +180,43 @@ def find_clock(pages, log, after):
     return best
 
 
-def expected_error(known, page):
-    """The clock error at the time of a page, from the last pages before it."""
-    recent = known[-RECENT:]
-    errors = [other.line.time - other.ready for other in recent]
-    if len(recent) < 3:
-        return errors[-1]
-    return linear_regression([other.ready - page.ready for other in recent], errors).intercept
+def expected_error(known, moment):
+    """The clock error at a moment, from the closest pages where I know it."""
+    known = known[-RECENT:]
+    if len(known) < 3:
+        return known[-1][1]
+    moments, errors = zip(*known)
+    return linear_regression([other - moment for other in moments], errors).intercept
+
+
+def fits_better(pages, start, best, lines):
+    """Do these lines fit the pages from start to best better than the lines that they have now?"""
+    errors = [(page.ready, line.time - page.ready) for page, line in zip(pages[start:], lines)]
+    early, later = errors[:best - start], errors[best - start:]
+    if len(later) < 3:
+        return False
+    miss = sum(abs(error - expected_error(later[::-1], moment)) for moment, error in early)
+    return miss < sum(page.miss for page in pages[start:best])
+
+
+def find_again(pages, log, i):
+    """The page where the new clock starts, and the lines of the pages from there.
+
+    Page i has no line where the old clock says. But right after a change, the line of
+    another page can be there by chance, so the last pages before i can have a wrong line.
+    I try to start from them too, and keep the start that explains more pages, or explains
+    the same pages better.
+    """
+    best, found = i, []
+    for start in range(i, max(i - BACK, 0) - 1, -1):
+        if best + len(found) == min(i + AHEAD, len(pages)) and pages[start].miss <= SURE:
+            break
+        after = pages[start - 1].line.place if start else -1
+        lines = find_clock(pages[start:i + AHEAD], log, after)
+        more = start + len(lines) - best - len(found)
+        if more > 0 or (more == 0 and fits_better(pages, start, best, lines)):
+            best, found = start, lines
+    return best, found
 
 
 def match(pages, log):
@@ -192,16 +225,16 @@ def match(pages, log):
     Every page has a line. So when there is none where the clock says, somebody changed
     the clock and I have to find it again.
     """
-    known = []  # the pages that already have a line, since the last change of the clock
-    error, after, i = 0, -1, 0
+    known, error, i = [], 0, 0  # known has the clock error at every page since the last change
     while i < len(pages):
         found = []
+        after = pages[i - 1].line.place if i else -1
         if known:
-            error = expected_error(known, pages[i])
+            error = expected_error(known, pages[i].ready)
             found = [line] if (line := log.line_at(error, pages[i], after)) else []
         if not found:
             known = []
-            found = find_clock(pages[i:i + AHEAD], log, after)
+            i, found = find_again(pages, log, i)
         if not found:
             # This page is alone between two corrections, so take the line that changes the clock the least.
             lines = log.just_saved(pages[i], after) or log.possible(log.by_time[pages[i].status], pages[i], after)
@@ -209,10 +242,11 @@ def match(pages, log):
                 sys.exit(f"no line fits the page of {pages[i].ready}")
             found = [min(lines, key=lambda line: abs(line.time - pages[i].ready - error))]
         for line in found:
-            pages[i].line = line
-            known.append(pages[i])
+            page, now = pages[i], line.time - pages[i].ready
+            page.line = line
+            page.miss = abs(now - expected_error(known, page.ready)) if len(known) > 2 else 0
+            known.append((page.ready, now))
             i += 1
-        after = found[-1].place
 
 
 def seen_orders(pages, shop):

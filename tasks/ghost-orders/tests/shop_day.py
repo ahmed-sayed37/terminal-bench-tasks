@@ -29,6 +29,7 @@ WORKERS = 4
 WORKER_TIMEOUT = 12_000
 SERVERS = {"app1": "10.0.4.11:8000", "app2": "10.0.4.12:8000", "app3": "10.0.4.13:8000"}
 CATALOG = ["10.0.4.31:8000", "10.0.4.32:8000"]
+PRODUCTS = [f"{kind}-{number}" for kind in ("LAMP", "MUG", "RUG", "SOFA", "DESK") for number in range(100, 181)]
 
 CARTS_PER_MINUTE = [1, 1, 0, 0, 0, 1, 1, 2, 3, 3, 4, 5, 5, 5, 4, 4, 5, 7, 20, 12, 30, 18, 6, 1]
 
@@ -360,7 +361,7 @@ class Day:
     def pick_items(self):
         items = {}
         for _ in range(self.random.choice([1, 1, 1, 2, 2, 3, 4])):
-            sku = f"{self.random.choice(['LAMP', 'MUG', 'RUG', 'SOFA', 'DESK'])}-{self.between(100, 180)}"
+            sku = self.random.choice(PRODUCTS)
             price = self.between(6, 160) * 100 + self.random.choice([0, 50, 90, 95, 99])
             items[sku] = (sku, self.random.choice([1, 1, 1, 2, 3]), price)
         return list(items.values())
@@ -452,7 +453,10 @@ class Day:
         if status >= 400:
             size, download = self.between(1200, 9000), self.between(0, 1)
         else:
-            size = 1_180_000 + sum(self.photo(sku) for sku, _, _ in cart.items)
+            # Because of the three random products, the size of a page says how many items
+            # it has but not which ones. Nobody can use it to know the order.
+            shown = [sku for sku, _, _ in cart.items] + self.random.sample(PRODUCTS, 3)
+            size = 14_000 + sum(self.photo(sku) for sku in shown)
             size += size // 512 + self.between(0, 70)  # nginx also counts the size of each chunk
             download = size * 1000 // cart.speed
         attempt.page = (self.now, size, download)
@@ -464,7 +468,7 @@ class Day:
 
     def photo(self, sku):
         if sku not in self.photos:
-            self.photos[sku] = self.between(370_000, 450_000)
+            self.photos[sku] = self.between(385_000, 430_000)
         return self.photos[sku]
 
     def end_page(self, attempt, cut_by=None):
@@ -501,9 +505,9 @@ class Day:
     def take_next(self, server):
         while server.state == "up" and server.idle and server.queue:
             attempt = server.queue.popleft()
-            attempt.pid = server.idle.pop(0)
+            attempt.pid = server.idle.pop(self.random.randrange(len(server.idle)))
             server.running.append(attempt)
-            self.later(self.between(6, 40), self.look_up_cart, attempt)
+            self.later(self.between(12, 90), self.look_up_cart, attempt)
             self.later(WORKER_TIMEOUT + self.between(0, 999), self.time_out, attempt)
 
     def free(self, attempt):
@@ -534,7 +538,7 @@ class Day:
         elif cart.orders:
             cart.shown = self.now
             attempt.order = cart.orders[-1]
-            self.write_line(attempt, self.between(20, 90), 200)
+            self.write_line(attempt, self.between(1, 4), 200)
         else:
             self.later(self.how_long("payment", attempt), self.payment_done, attempt)
 

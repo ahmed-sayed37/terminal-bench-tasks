@@ -15,12 +15,14 @@ from statistics import median
 sys.path.insert(0, "/solution")
 import find_ghosts as solution
 
+PHOTO = 408_000  # about how many bytes a photo has
+
 
 def everything_except(seen, shop):
     return [order for order in shop.open if order not in seen]
 
 
-# These look only at the database.
+# This one looks only at the database.
 
 
 def same_customer_same_total(folder, shop):
@@ -33,12 +35,6 @@ def same_customer_same_total(folder, shop):
             cancel.append(order)
         last[customer, total] = shop.saved[order]
     return cancel
-
-
-def cancel_the_second_order(folder, shop):
-    """A cart needs one order, so the later ones are the ghosts."""
-    first = {min(orders) for cart, orders in shop.carts.items() if cart}
-    return everything_except(first, shop)
 
 
 # This one looks only at the logs of the checkout servers.
@@ -75,6 +71,23 @@ def closest(folder, shop, error_at):
 def believe_the_clocks(folder, shop):
     """All the servers write the right time."""
     return closest(folder, shop, lambda log: lambda moment: 0)
+
+
+def forget_the_clocks(folder, shop):
+    """The database has the right time and the size says how many items there are, so this is enough."""
+    everything = []
+    for server, pages in solution.read_pages(folder).items():
+        log, used = solution.Log(folder / f"{server}.log", shop), set()
+        for page in pages:
+            lines = log.just_saved(page, -1) or log.possible(log.by_time[page.status], page, -1)
+            items = round(page.size / PHOTO) - 3
+            lines = [line for line in lines if line.place not in used] or lines
+            lines = [line for line in lines if shop.items.get(line.order, items) == items] or lines
+            if lines:
+                page.line = lines[0]
+                used.add(page.line.place)
+                everything.append(page)
+    return everything_except(solution.seen_orders(everything, shop), shop)
 
 
 def usual_error(lines):
@@ -159,8 +172,8 @@ def forget_the_database(folder, shop):
 
 WRONG_ANSWERS = [
     same_customer_same_total,
-    cancel_the_second_order,
     believe_the_servers,
+    forget_the_clocks,
     believe_the_clocks,
     one_error_for_each_clock,
     one_error_for_each_quarter,

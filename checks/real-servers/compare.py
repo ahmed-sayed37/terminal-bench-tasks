@@ -3,6 +3,9 @@
 The simulated days of ghost-orders write their logs by themselves. This runs the
 nginx.conf, the gunicorn.conf.py and the server.py of the task for real, with shorter
 waits, and checks that nginx writes the same kind of line in every case.
+
+It needs the small network buffers of the shop, see checks.yml. With the usual ones Linux
+takes a whole page at once, so a slow customer doesn't keep a worker busy.
 """
 
 import re
@@ -40,6 +43,8 @@ def prepare():
             CREATE TABLE carts (id INTEGER PRIMARY KEY, payments TEXT, items INTEGER, tries INTEGER);
             CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id, cart_id, channel, total_cents, status);
             CREATE TABLE order_items (order_id, sku, quantity, price_cents);
+            CREATE TABLE products (sku);
+            INSERT INTO products VALUES ('LAMP-1'), ('RUG-2'), ('SOFA-3'), ('DESK-4');
         """)
 
 
@@ -93,6 +98,8 @@ def case(title, expected, cart, wait=0.4, during=None, **options):
 
 
 def main():
+    if int(Path("/proc/sys/net/ipv4/tcp_rmem").read_text().split()[2]) > 65_536:
+        sys.exit("start this with the network buffers that are in checks.yml")
     prepare()
     running = {name: start(name) for name in SERVERS}
     subprocess.run(["nginx"], check=True)
@@ -106,11 +113,11 @@ def main():
     case("the customer leaves while waiting",
          r'" 499 0 rt=\S+ done= .*ust="-" .*uht="-"', 4, payments=SLOW, leave_after=0.1, wait=0.8)
     case("a slow customer, so the response time has the download in it",
-         r'" 201 \d+ rt=\S+ done=OK .*uht="0\.[01]\d+" urt="(0\.[3-9]|[1-9])', 5, items=3, speed=2_500_000)
+         r'" 201 \d+ rt=\S+ done=OK .*uht="0\.[0-2]\d+" urt="(0\.[5-9]|[1-9])', 5, speed=2_500_000)
     case("the connection of the customer breaks",
-         r'" 201 \d+ rt=\S+ done= .*ust="201"', 6, items=3, speed=2_000_000, break_after=0.4)
+         r'" 201 \d+ rt=\S+ done= .*ust="201"', 6, speed=2_000_000, break_after=0.4)
     case("the worker is killed while it sends 2.4 MB, and nginx still says OK",
-         r'" 201 (1\d{6}|\d{3,6}) rt=\S+ done=OK .*ust="201"', 7, items=6, speed=500_000, wait=1.5)
+         r'" 201 (1\d{6}|\d{3,6}) rt=\S+ done=OK .*ust="201"', 7, items=3, speed=500_000, wait=1.5)
 
     def keep_everybody_busy():
         for cart in (8, 9, 10):
